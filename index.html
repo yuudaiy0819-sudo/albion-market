@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Albion 市場比較ツール 完全版</title>
+
+<style>
+body{
+  font-family: "Segoe UI", Arial;
+  padding:20px;
+  background:#f5f7fa;
+  color:#222;
+}
+
+h1{ margin-bottom:10px; }
+
+#itemInfo{
+  display:flex;
+  align-items:center;
+  background:#fff;
+  padding:10px;
+  border-radius:10px;
+  box-shadow:0 4px 10px rgba(0,0,0,0.05);
+  margin-top:10px;
+  width:380px;
+}
+
+#itemInfo img{
+  width:64px;
+  height:64px;
+  margin-right:10px;
+}
+
+#itemName{
+  font-size:18px;
+  font-weight:bold;
+}
+
+/* 入力 */
+input{
+  padding:10px;
+  font-size:16px;
+  width:260px;
+  border:1px solid #ccc;
+  border-radius:8px;
+}
+
+select{
+  padding:10px;
+  border-radius:8px;
+  margin-left:5px;
+}
+
+button{
+  padding:10px 14px;
+  margin-left:5px;
+  border:none;
+  border-radius:8px;
+  background:#4a90e2;
+  color:#fff;
+  cursor:pointer;
+}
+
+button:hover{ background:#357abd; }
+
+/* サジェスト */
+#suggest{
+  background:#fff;
+  width:260px;
+  border:1px solid #ccc;
+  border-radius:8px;
+  position:absolute;
+  z-index:1000;
+}
+
+.suggest-item{
+  padding:8px;
+  cursor:pointer;
+}
+
+.suggest-item:hover{
+  background:#eee;
+}
+
+/* テーブル */
+table{
+  border-collapse: collapse;
+  width:100%;
+  margin-top:20px;
+  background:#fff;
+  border-radius:10px;
+  overflow:hidden;
+}
+
+th{
+  background:#f0f3f7;
+}
+
+th,td{
+  padding:10px;
+  text-align:center;
+  border-bottom:1px solid #eee;
+}
+
+tr:hover{
+  background:#f9fbff;
+}
+
+.best{ background:#e6f7ec; }
+.worst{ background:#fdeaea; }
+
+#status{
+  margin-top:10px;
+  color:#666;
+}
+
+</style>
+</head>
+
+<body>
+
+<h1>Albion 市場比較ツール 完全版</h1>
+
+<input id="item" placeholder="日本語 / 英語 / ID" oninput="suggestItem()">
+
+<select id="enchant">
+  <option value="">なし</option>
+  <option value="@1">+1</option>
+  <option value="@2">+2</option>
+  <option value="@3">+3</option>
+</select>
+
+<button onclick="search()">検索</button>
+<button onclick="startAuto()">自動更新</button>
+<button onclick="stopAuto()">停止</button>
+
+<div id="suggest"></div>
+
+<div id="itemInfo" style="display:none;">
+  <img id="itemImg">
+  <div>
+    <div id="itemName"></div>
+    <div id="itemID" style="font-size:12px;color:#666;"></div>
+  </div>
+</div>
+
+<div id="status">読み込み中...</div>
+
+<table>
+<thead>
+<tr>
+<th>都市</th>
+<th>売値</th>
+<th>買値</th>
+<th>更新時間</th>
+</tr>
+</thead>
+<tbody id="result"></tbody>
+</table>
+
+<script>
+
+let allItems = [];
+let itemMap = {};
+let reverseMap = {};
+let currentItemID = null;
+let interval = null;
+
+// 🔥 アイテム読み込み
+async function loadItems(){
+  let res = await fetch("https://raw.githubusercontent.com/ao-data/ao-bin-dumps/master/formatted/items.json");
+  let data = await res.json();
+
+  data.forEach(item=>{
+    if(item.LocalizedNames){
+      let ja = item.LocalizedNames["JA-JP"];
+      let en = item.LocalizedNames["EN-US"];
+
+      if(ja){
+        itemMap[ja] = item.UniqueName;
+        reverseMap[item.UniqueName] = ja;
+      }
+      if(en){
+        itemMap[en] = item.UniqueName;
+      }
+
+      allItems.push({
+        name: ja || en,
+        id: item.UniqueName
+      });
+    }
+  });
+
+  document.getElementById("status").innerText = "準備完了";
+}
+loadItems();
+
+// 🔥 サジェスト
+function suggestItem(){
+  let input = document.getElementById("item").value.toLowerCase();
+  let box = document.getElementById("suggest");
+  box.innerHTML = "";
+
+  if(input.length < 2) return;
+
+  let results = allItems.filter(i =>
+    i.name && i.name.toLowerCase().includes(input)
+  ).slice(0,10);
+
+  results.forEach(r=>{
+    let div = document.createElement("div");
+    div.className="suggest-item";
+    div.innerText = r.name + " (" + r.id + ")";
+    div.onclick=()=>{
+      document.getElementById("item").value = r.name;
+      box.innerHTML="";
+    };
+    box.appendChild(div);
+  });
+}
+
+// 🔥 ID変換
+function convertToID(input){
+  if(input.startsWith("T")) return input;
+  if(itemMap[input]) return itemMap[input];
+  return null;
+}
+
+// 🔥 エンチャント色
+function getEnchantColor(id){
+  if(id.includes("@1")) return "green";
+  if(id.includes("@2")) return "blue";
+  if(id.includes("@3")) return "purple";
+  return "black";
+}
+
+// 🔥 アイテム表示
+function showItemInfo(itemID){
+
+  let img = `https://render.albiononline.com/v1/item/${itemID}.png`;
+
+  document.getElementById("itemImg").src = img;
+  document.getElementById("itemName").innerText =
+    reverseMap[itemID.replace(/@.*/, "")] || itemID;
+
+  document.getElementById("itemName").style.color =
+    getEnchantColor(itemID);
+
+  document.getElementById("itemID").innerText = itemID;
+
+  document.getElementById("itemInfo").style.display = "flex";
+}
+
+// 🔥 検索
+async function search(){
+
+  let input = document.getElementById("item").value;
+  let itemID = convertToID(input);
+
+  if(!itemID){
+    alert("アイテムが見つからない");
+    return;
+  }
+
+  let enchant = document.getElementById("enchant").value;
+  itemID = itemID + enchant;
+
+  currentItemID = itemID;
+
+  showItemInfo(itemID);
+  loadPrice();
+}
+
+// 🔥 価格取得
+async function loadPrice(){
+
+  if(!currentItemID) return;
+
+  let url = `https://east.albion-online-data.com/api/v2/stats/prices/${currentItemID}`;
+  let res = await fetch(url);
+  let data = await res.json();
+
+  if(data.length === 0){
+    document.getElementById("result").innerHTML =
+      "<tr><td colspan='4'>データなし</td></tr>";
+    return;
+  }
+
+  data = data.filter(d => d.sell_price_min > 0);
+  data.sort((a,b)=>a.sell_price_min - b.sell_price_min);
+
+  let min = data[0].sell_price_min;
+  let max = data[data.length-1].sell_price_min;
+
+  let html="";
+
+  data.forEach(d=>{
+    let cls="";
+    if(d.sell_price_min === min) cls="best";
+    if(d.sell_price_min === max) cls="worst";
+
+    html+=`
+    <tr class="${cls}">
+      <td>${d.city}</td>
+      <td>${d.sell_price_min}</td>
+      <td>${d.buy_price_max || "-"}</td>
+      <td>${d.sell_price_min_date ? new Date(d.sell_price_min_date).toLocaleString() : "-"}</td>
+    </tr>
+    `;
+  });
+
+  document.getElementById("result").innerHTML = html;
+
+  document.getElementById("status").innerText =
+    "最終更新: " + new Date().toLocaleTimeString();
+}
+
+// 🔥 自動更新
+function startAuto(){
+  if(!currentItemID){
+    alert("先に検索してね");
+    return;
+  }
+  if(interval) return;
+
+  loadPrice();
+  interval = setInterval(loadPrice, 15000);
+}
+
+// 🔥 停止
+function stopAuto(){
+  clearInterval(interval);
+  interval = null;
+  document.getElementById("status").innerText = "停止中";
+}
+
+</script>
+
+</body>
+</html>
